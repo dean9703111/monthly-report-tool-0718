@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<title>醫療品質指標月報產生器</title>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #ffffff; --ink: #1f2937; --sub: #6b7280;
+    --brand: #0f6bae; --brand-dark: #0b5289; --ok: #15803d; --warn: #b45309;
+    --red: #dc2626; --line: #e5e7eb;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;
+         background: var(--bg); color: var(--ink); }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 28px 20px 60px; }
+  header h1 { font-size: 26px; margin: 0 0 6px; }
+  header p { color: var(--sub); margin: 0 0 6px; font-size: 14px; }
+  .privacy { display:inline-block; background:#ecfdf5; color:#065f46; border:1px solid #a7f3d0;
+             border-radius:6px; padding:3px 10px; font-size:12.5px; margin-bottom:18px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+          padding: 20px 22px; margin-bottom: 18px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+  .card h2 { font-size: 17px; margin: 0 0 14px; display:flex; align-items:center; gap:8px; }
+  .step-no { background: var(--brand); color:#fff; border-radius:50%; width:24px; height:24px;
+             display:inline-flex; align-items:center; justify-content:center; font-size:13px; flex:none; }
+  .ym { display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  .ym label { font-size: 14.5px; }
+  .ym input, .ym select { font-size: 15px; padding: 6px 10px; border:1px solid var(--line);
+                          border-radius: 8px; width: 90px; }
+  .hint { font-size: 12.5px; color: var(--sub); margin-top: 8px; }
+  .files { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 640px){ .files { grid-template-columns: 1fr; } }
+  .fitem { border:1.5px dashed #c3cdd9; border-radius:10px; padding:12px 14px; cursor:pointer;
+           transition: all .15s; background:#fafbfc; }
+  .fitem:hover { border-color: var(--brand); background:#f0f7fc; }
+  .fitem.loaded { border-style: solid; border-color:#86efac; background:#f0fdf4; }
+  .fitem.err { border-color:#fca5a5; background:#fef2f2; }
+  .fitem .ft { font-weight: 600; font-size: 14px; }
+  .fitem .fs { font-size: 12.5px; color: var(--sub); margin-top:3px; }
+  .fitem input { display:none; }
+  .opt { color:#9ca3af; font-weight:400; font-size:12px; }
+  .btn { background: var(--brand); color:#fff; border:none; font-size:16.5px; font-weight:600;
+         padding: 12px 34px; border-radius: 10px; cursor:pointer; }
+  .btn:hover { background: var(--brand-dark); }
+  .btn:disabled { background:#9ca3af; cursor:not-allowed; }
+  .btn2 { background:#fff; color:var(--brand); border:1.5px solid var(--brand); font-size:14.5px;
+          font-weight:600; padding:9px 20px; border-radius:9px; cursor:pointer; margin-right:10px; }
+  .btn2:hover { background:#f0f7fc; }
+  #result { display:none; }
+  .stats { display:flex; gap:12px; margin: 4px 0 16px; flex-wrap:wrap; }
+  .stat { border-radius: 10px; padding: 10px 18px; font-size: 14px; border:1px solid var(--line); }
+  .stat b { font-size: 22px; display:block; }
+  .st-red { background:#fef2f2; border-color:#fecaca; color:var(--red); }
+  .st-yel { background:#fefce8; border-color:#fde68a; color:#a16207; }
+  .st-ok  { background:#f0fdf4; border-color:#bbf7d0; color:var(--ok); }
+  #warnbox { margin-top: 14px; }
+  #warnbox summary { cursor:pointer; color: var(--warn); font-size: 14px; font-weight:600; }
+  #warnlist { margin:8px 0 0; padding-left: 20px; font-size: 13px; color:#7c5806;
+              max-height: 220px; overflow:auto; }
+  #warnlist li { margin-bottom: 3px; }
+  .spin { display:inline-block; width:18px; height:18px; border:3px solid #fff5;
+          border-top-color:#fff; border-radius:50%; animation:sp 0.8s linear infinite;
+          vertical-align:-4px; margin-right:8px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  #errbox { display:none; background:#fef2f2; border:1px solid #fecaca; color:#991b1b;
+            border-radius:10px; padding:12px 16px; font-size:14px; margin-top:14px; white-space:pre-wrap; }
+  footer { color:#9ca3af; font-size:12px; text-align:center; margin-top:30px; line-height:1.7; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>醫療品質指標月報產生器</h1>
+    <p>上傳 TCPI／QIP 系統下載的來源報表，自動產生「醫療品質指標月報(Excel)」與「監測摘要表(Word)」</p>
+    <span class="privacy">✓ 純瀏覽器本機運算——檔案不會上傳到任何伺服器</span>
+  </header>
+
+  <div class="card">
+    <h2><span class="step-no">1</span>選擇報表年月</h2>
+    <div class="ym">
+      <label>民國 <input type="number" id="rocY" value="115" min="100" max="150"> 年</label>
+      <label><select id="mon"></select> 月</label>
+    </div>
+    <div class="hint">上傳「一(1)個別群組報表」後會自動偵測年月，仍可手動修改。SPC 判定將以此年月比對管制圖資料。</div>
+  </div>
+
+  <div class="card">
+    <h2><span class="step-no">2</span>上傳來源檔案（點擊選擇或拖曳檔案）</h2>
+    <div class="files">
+      <label class="fitem" id="f-comp"><div class="ft">一(1) 個別群組報表（綜合）</div>
+        <div class="fs">尚未選擇檔案</div><input type="file" accept=".xls,.xlsx"></label>
+      <label class="fitem" id="f-psy"><div class="ft">一(2) 個別群組報表（精神）</div>
+        <div class="fs">尚未選擇檔案</div><input type="file" accept=".xls,.xlsx"></label>
+      <label class="fitem" id="f-qip"><div class="ft">一(3) 月指標＿臨床指標</div>
+        <div class="fs">尚未選擇檔案</div><input type="file" accept=".xls,.xlsx"></label>
+      <label class="fitem" id="f-ch1"><div class="ft">一(4) 管制圖下載（綜合）<span class="opt">（SPC 判定用）</span></div>
+        <div class="fs">尚未選擇檔案</div><input type="file" accept=".xls,.xlsx"></label>
+      <label class="fitem" id="f-ch2"><div class="ft">一(5) 管制圖下載（精神）<span class="opt">（SPC 判定用）</span></div>
+        <div class="fs">尚未選擇檔案</div><input type="file" accept=".xls,.xlsx"></label>
+      <label class="fitem" id="f-tpl"><div class="ft">自訂月報範本<span class="opt">（選用；年度更新閾值／目標值時上傳新版二(1)檔）</span></div>
+        <div class="fs">未上傳則使用內建範本</div><input type="file" accept=".xlsx"></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span class="step-no">3</span>產生報表</h2>
+    <button class="btn" id="go" disabled>請先上傳 一(1)～(3) 來源檔</button>
+    <div id="errbox"></div>
+    <div id="result">
+      <div class="stats">
+        <div class="stat st-red"><b id="n-red">0</b>紅燈指標</div>
+        <div class="stat st-yel"><b id="n-yel">0</b>黃燈指標</div>
+        <div class="stat st-ok"><b id="n-total">0</b>指標總數</div>
+      </div>
+      <button class="btn2" id="dl-x">⬇ 下載 月報 (Excel)</button>
+      <button class="btn2" id="dl-w">⬇ 下載 摘要表 (Word)</button>
+      <details id="warnbox"><summary>注意事項（<span id="n-warn">0</span> 項）</summary>
+        <ul id="warnlist"></ul>
+      </details>
+    </div>
+  </div>
+
+  <footer>燈號依「超過閾值判斷公式」計算；SPC 依當月數值與管制圖 ±2σ／±3σ 管制限自動判定。<br>
+  摘要表備註欄僅自動填入 σ 標記與目標值註記，各子單位案例分布請於下載後人工補充。</footer>
+</div>
+
+<script>{{LIB_XLSX}}</script>
+<script>{{LIB_JSZIP}}</script>
+<script>{{XLSX_PATCH}}</script>
+<script>{{APP_CORE}}</script>
+<script>
+'use strict';
+const TPL_XLSX_B64 = "{{TPL_XLSX}}";
+const TPL_DOCX_B64 = "{{TPL_DOCX}}";
+
+function b64ToU8(b64) {
+  const bin = atob(b64), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
+const monSel = document.getElementById('mon');
+for (let m = 1; m <= 12; m++) monSel.add(new Option(m, m));
+monSel.value = Math.max(1, new Date().getMonth()); // 預設上個月
+
+AppCore.setXLSX(XLSX);
+const state = { comp:null, psy:null, qip:null, ch1:null, ch2:null, tpl:null };
+
+function setBox(id, cls, msg) {
+  const el = document.getElementById(id);
+  el.classList.remove('loaded','err');
+  if (cls) el.classList.add(cls);
+  el.querySelector('.fs').textContent = msg;
+}
+
+function bindFile(id, key, parser, label) {
+  const el = document.getElementById(id);
+  const input = el.querySelector('input');
+  el.addEventListener('dragover', e => { e.preventDefault(); });
+  el.addEventListener('drop', e => {
+    e.preventDefault();
+    if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; handle(); }
+  });
+  input.addEventListener('change', handle);
+  function handle() {
+    const f = input.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const wb = XLSX.read(new Uint8Array(rd.result), { type: 'array' });
+        const parsed = parser(wb);
+        state[key] = parsed;
+        const n = Array.isArray(parsed) ? parsed.length : Object.keys(parsed).length;
+        setBox(id, 'loaded', '✓ ' + f.name + '（' + n + ' 項）');
+        if (key === 'comp') autoYM(wb);
+      } catch (err) {
+        state[key] = null;
+        setBox(id, 'err', '✗ 解析失敗：' + err.message);
+      }
+      refreshBtn();
+    };
+    rd.readAsArrayBuffer(f);
+  }
+}
+function autoYM(wb) {
+  try {
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, range: 0, defval: null });
+    if (rows.length > 1) {
+      const y = AppCore.toNum(rows[1][3]), m = AppCore.toNum(rows[1][4]);
+      if (y !== null && y > 1990) document.getElementById('rocY').value = y - 1911;
+      else if (y !== null && y > 90) document.getElementById('rocY').value = y;
+      if (m !== null && m >= 1 && m <= 12) monSel.value = m;
+    }
+  } catch (e) {}
+}
+bindFile('f-comp', 'comp', AppCore.parseGroupReport);
+bindFile('f-psy',  'psy',  AppCore.parseGroupReport);
+bindFile('f-qip',  'qip',  AppCore.parseQipSource);
+bindFile('f-ch1',  'ch1',  AppCore.parseCharts);
+bindFile('f-ch2',  'ch2',  AppCore.parseCharts);
+// 自訂範本：保留原始 ArrayBuffer
+(function(){
+  const el = document.getElementById('f-tpl'), input = el.querySelector('input');
+  el.addEventListener('dragover', e => e.preventDefault());
+  el.addEventListener('drop', e => { e.preventDefault();
+    if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; handle(); } });
+  input.addEventListener('change', handle);
+  function handle() {
+    const f = input.files[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => { state.tpl = rd.result; setBox('f-tpl', 'loaded', '✓ ' + f.name); };
+    rd.readAsArrayBuffer(f);
+  }
+})();
+
+const goBtn = document.getElementById('go');
+function refreshBtn() {
+  const ready = state.comp && state.psy && state.qip;
+  goBtn.disabled = !ready;
+  goBtn.textContent = ready ? '產生月報與摘要表' : '請先上傳 一(1)～(3) 來源檔';
+}
+
+let outX = null, outW = null, outNames = ['月報.xlsx', '摘要表.docx'];
+goBtn.addEventListener('click', async () => {
+  const rocY = Number(document.getElementById('rocY').value);
+  const mon = Number(monSel.value);
+  goBtn.disabled = true;
+  goBtn.innerHTML = '<span class="spin"></span>產生中…';
+  document.getElementById('errbox').style.display = 'none';
+  try {
+    const charts = [...(state.ch1 || []), ...(state.ch2 || [])];
+    const res = await AppCore.generateMonthly({
+      templateBuffer: state.tpl || b64ToU8(TPL_XLSX_B64).buffer, rocY, mon,
+      srcComp: state.comp, srcPsy: state.psy, srcQip: state.qip, charts,
+    });
+    const pick = AppCore.pickSummary(res.items);
+    const wblob = await AppCore.generateSummary({
+      templateBuffer: b64ToU8(TPL_DOCX_B64), rocY, mon,
+      reds: pick.reds, yellows: pick.yellows,
+    });
+    outX = new Blob([res.xlsxBuffer],
+      { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    outW = wblob;
+    outNames = [rocY + '年' + mon + '月醫療品質指標月報(TCPI.QIP).xlsx',
+                rocY + '年' + mon + '月份醫療品質指標監測摘要表.docx'];
+
+    if (!charts.length) res.warnings.unshift('未上傳管制圖檔 一(4)/(5)，SPC 欄一律填「---」');
+    if (pick.dedups && pick.dedups.length)
+      res.warnings.push('摘要表：以下 QIP 指標與 TCPI 紅燈指標數值相同，視為同一指標僅列一次：' + pick.dedups.join('、'));
+
+    document.getElementById('n-red').textContent = pick.reds.length;
+    document.getElementById('n-yel').textContent = pick.yellows.length;
+    document.getElementById('n-total').textContent = res.items.length;
+    document.getElementById('n-warn').textContent = res.warnings.length;
+    const ul = document.getElementById('warnlist');
+    ul.innerHTML = '';
+    for (const w of res.warnings) {
+      const li = document.createElement('li'); li.textContent = w; ul.appendChild(li);
+    }
+    document.getElementById('result').style.display = 'block';
+    dl(outX, outNames[0]); setTimeout(() => dl(outW, outNames[1]), 600);
+  } catch (err) {
+    const eb = document.getElementById('errbox');
+    eb.textContent = '產生失敗：' + (err && err.message ? err.message : err);
+    eb.style.display = 'block';
+  } finally {
+    goBtn.disabled = false; goBtn.textContent = '產生月報與摘要表';
+  }
+});
+function dl(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+}
+document.getElementById('dl-x').addEventListener('click', () => outX && dl(outX, outNames[0]));
+document.getElementById('dl-w').addEventListener('click', () => outW && dl(outW, outNames[1]));
+</script>
+</body>
+</html>
