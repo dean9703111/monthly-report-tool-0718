@@ -37,7 +37,20 @@
   .fitem .ft { font-weight: 600; font-size: 14px; }
   .fitem .fs { font-size: 12.5px; color: var(--sub); margin-top:3px; }
   .fitem input { display:none; }
+  .fitem.drag { border-color: var(--brand); background:#eef6fc; }
   .opt { color:#9ca3af; font-weight:400; font-size:12px; }
+  .dropzone { border:2.5px dashed #9db4cc; border-radius:12px; padding:22px 18px; text-align:center;
+              background:#f7fafd; cursor:pointer; transition:all .15s; margin-bottom:14px; }
+  .dropzone:hover { border-color:var(--brand); background:#eef6fc; }
+  .dropzone.drag { border-color:var(--brand); background:#e3f0fb; box-shadow:0 0 0 3px rgba(15,107,174,.12); }
+  .dropzone input { display:none; }
+  .dropzone .dz-icon { font-size:26px; line-height:1; margin-bottom:6px; }
+  .dropzone .dz-main { font-weight:600; font-size:15px; }
+  .dropzone .dz-sub { font-size:12.5px; color:var(--sub); margin-top:5px; line-height:1.55; }
+  .dz-status { display:none; white-space:pre-wrap; font-size:12.5px; line-height:1.6; border-radius:9px;
+               padding:10px 14px; margin-bottom:14px; }
+  .dz-status.ok { background:#f0fdf4; border:1px solid #bbf7d0; color:#166534; }
+  .dz-status.warn { background:#fffbeb; border:1px solid #fde68a; color:#92620a; }
   .btn { background: var(--brand); color:#fff; border:none; font-size:16.5px; font-weight:600;
          padding: 12px 34px; border-radius: 10px; cursor:pointer; }
   .btn:hover { background: var(--brand-dark); }
@@ -84,7 +97,15 @@
   </div>
 
   <div class="card">
-    <h2><span class="step-no">2</span>上傳來源檔案（點擊選擇或拖曳檔案）</h2>
+    <h2><span class="step-no">2</span>上傳來源檔案（可一次拖曳多檔，自動辨識）</h2>
+    <div class="dropzone" id="dropall">
+      <div class="dz-icon">⬆</div>
+      <div class="dz-main">把來源檔一次全部拖曳到這裡（可多檔），或點此選取多個檔案</div>
+      <div class="dz-sub">系統會依檔名與格式自動分辨綜合／精神、月指標、管制圖，放入下方對應欄位；<br>
+        辨識錯誤時，把檔案拖到下方個別欄位即可手動覆蓋。</div>
+      <input type="file" id="dropall-input" accept=".xls,.xlsx" multiple>
+    </div>
+    <div id="dz-status" class="dz-status"></div>
     <div class="files">
       <label class="fitem" id="f-comp"><div class="ft">一(1) 個別群組報表（綜合）</div>
         <div class="fs">尚未選擇檔案</div><input type="file" accept=".xls,.xlsx"></label>
@@ -151,34 +172,53 @@ function setBox(id, cls, msg) {
   el.querySelector('.fs').textContent = msg;
 }
 
-function bindFile(id, key, parser, label) {
-  const el = document.getElementById(id);
-  const input = el.querySelector('input');
-  el.addEventListener('dragover', e => { e.preventDefault(); });
-  el.addEventListener('drop', e => {
-    e.preventDefault();
-    if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; handle(); }
-  });
-  input.addEventListener('change', handle);
-  function handle() {
-    const f = input.files[0];
-    if (!f) return;
+// 各欄位設定：解析器、DOM id、是否於載入後自動偵測年月
+const SLOTS = {
+  comp: { id: 'f-comp', parser: AppCore.parseGroupReport, autoYM: true },
+  psy:  { id: 'f-psy',  parser: AppCore.parseGroupReport },
+  qip:  { id: 'f-qip',  parser: AppCore.parseQipSource },
+  ch1:  { id: 'f-ch1',  parser: AppCore.parseCharts },
+  ch2:  { id: 'f-ch2',  parser: AppCore.parseCharts },
+  tpl:  { id: 'f-tpl',  parser: null },
+};
+const SLOT_LABEL = {
+  comp: '一(1) 個別群組(綜合)', psy: '一(2) 個別群組(精神)', qip: '一(3) 月指標',
+  ch1: '一(4) 管制圖(綜合)', ch2: '一(5) 管制圖(精神)', tpl: '自訂月報範本',
+};
+
+function readAB(file) {
+  return new Promise((res, rej) => {
     const rd = new FileReader();
-    rd.onload = () => {
-      try {
-        const wb = XLSX.read(new Uint8Array(rd.result), { type: 'array' });
-        const parsed = parser(wb);
-        state[key] = parsed;
-        const n = Array.isArray(parsed) ? parsed.length : Object.keys(parsed).length;
-        setBox(id, 'loaded', '✓ ' + f.name + '（' + n + ' 項）');
-        if (key === 'comp') autoYM(wb);
-      } catch (err) {
-        state[key] = null;
-        setBox(id, 'err', '✗ 解析失敗：' + err.message);
-      }
-      refreshBtn();
-    };
-    rd.readAsArrayBuffer(f);
+    rd.onload = () => res(rd.result);
+    rd.onerror = () => rej(rd.error || new Error('讀取失敗'));
+    rd.readAsArrayBuffer(file);
+  });
+}
+
+// 將單一檔案載入指定欄位（手動指定或自動分類後皆走此路）
+async function ingestToSlot(key, file) {
+  const slot = SLOTS[key];
+  try {
+    const buf = await readAB(file);
+    if (key === 'tpl') {
+      state.tpl = buf;
+      setBox(slot.id, 'loaded', '✓ ' + file.name);
+    } else {
+      const wb = XLSX.read(new Uint8Array(buf), { type: 'array' });
+      const parsed = slot.parser(wb);
+      const n = Array.isArray(parsed) ? parsed.length : Object.keys(parsed).length;
+      if (!n) throw new Error('檔案內容與此欄位不符（未讀到資料）');
+      state[key] = parsed;
+      setBox(slot.id, 'loaded', '✓ ' + file.name + '（' + n + ' 項）');
+      if (slot.autoYM) autoYM(wb);
+    }
+    return true;
+  } catch (err) {
+    if (key !== 'tpl') state[key] = null;
+    setBox(slot.id, 'err', '✗ ' + file.name + '：' + err.message);
+    return false;
+  } finally {
+    refreshBtn();
   }
 }
 function autoYM(wb) {
@@ -193,25 +233,109 @@ function autoYM(wb) {
     }
   } catch (e) {}
 }
-bindFile('f-comp', 'comp', AppCore.parseGroupReport);
-bindFile('f-psy',  'psy',  AppCore.parseGroupReport);
-bindFile('f-qip',  'qip',  AppCore.parseQipSource);
-bindFile('f-ch1',  'ch1',  AppCore.parseCharts);
-bindFile('f-ch2',  'ch2',  AppCore.parseCharts);
-// 自訂範本：保留原始 ArrayBuffer
-(function(){
-  const el = document.getElementById('f-tpl'), input = el.querySelector('input');
-  el.addEventListener('dragover', e => e.preventDefault());
-  el.addEventListener('drop', e => { e.preventDefault();
-    if (e.dataTransfer.files.length) { input.files = e.dataTransfer.files; handle(); } });
-  input.addEventListener('change', handle);
-  function handle() {
-    const f = input.files[0]; if (!f) return;
-    const rd = new FileReader();
-    rd.onload = () => { state.tpl = rd.result; setBox('f-tpl', 'loaded', '✓ ' + f.name); };
-    rd.readAsArrayBuffer(f);
+/* ---------- 依檔名／格式自動分辨並分派到對應欄位 ---------- */
+// 檔名分類 → {type, variant} 或 null（無法從檔名判斷）
+function classifyName(name) {
+  const nfkc = name.normalize ? name.normalize('NFKC') : name; // 全形括號／數字正規化
+  const n = nfkc.replace(/\s+/g, '');
+  const low = n.toLowerCase();
+  const psy = n.indexOf('精神') >= 0, comp = n.indexOf('綜合') >= 0;
+  let type = null;
+  if (n.indexOf('管制圖') >= 0) type = 'chart';
+  else if (n.indexOf('個別群組') >= 0 || n.indexOf('群組報表') >= 0) type = 'group';
+  else if (n.indexOf('月指標') >= 0 || n.indexOf('臨床指標') >= 0 || low.indexOf('qip') >= 0) type = 'qip';
+  else if (n.indexOf('範本') >= 0) type = 'tpl';
+  const m = n.match(/[(（]\s*([1-5])\s*[)）]/); // 一(1)～一(5) 編號輔助
+  const idx = m ? Number(m[1]) : null;
+  if (!type && idx) type = ['group', 'group', 'qip', 'chart', 'chart'][idx - 1];
+  if (!type) return null;
+  let variant = psy ? 'psy' : comp ? 'comp' : null;
+  if (!variant && idx) variant = (idx === 1 || idx === 4) ? 'comp' : (idx === 2 || idx === 5) ? 'psy' : null;
+  return { type: type, variant: variant };
+}
+// 格式（內容）辨識：檔名無法判斷時，讀活頁簿結構推測類型
+function sniffType(wb) {
+  try { const c = AppCore.parseCharts(wb); if (c && c.length) return 'chart'; } catch (e) {}
+  try {
+    if (wb.SheetNames.some(s => s.indexOf('指標') >= 0 && s.indexOf('要素') < 0)) {
+      const q = AppCore.parseQipSource(wb); if (q && Object.keys(q).length) return 'qip';
+    }
+  } catch (e) {}
+  try { const g = AppCore.parseGroupReport(wb); if (g && Object.keys(g).length) return 'group'; } catch (e) {}
+  return null;
+}
+// 類型＋變體 → 欄位（同型兩欄時，變體未知者填第一個尚空的）
+function routeSlot(type, variant) {
+  if (type === 'qip') return 'qip';
+  if (type === 'tpl') return 'tpl';
+  const pair = type === 'group' ? ['comp', 'psy'] : ['ch1', 'ch2'];
+  if (variant === 'comp') return pair[0];
+  if (variant === 'psy') return pair[1];
+  return state[pair[0]] ? pair[1] : pair[0];
+}
+
+// 一次處理多個拖入／選取的檔案
+async function ingestMany(fileList) {
+  const routed = [], failed = [];
+  for (const f of Array.from(fileList)) {
+    let key = null;
+    const cls = classifyName(f.name);
+    if (cls) {
+      key = routeSlot(cls.type, cls.variant);
+    } else {
+      try {
+        const wb = XLSX.read(new Uint8Array(await readAB(f)), { type: 'array' });
+        const t = sniffType(wb);
+        if (t) key = routeSlot(t, null);
+      } catch (e) {}
+    }
+    if (!key) { failed.push(f.name + '（無法辨識）'); continue; }
+    const ok = await ingestToSlot(key, f);
+    if (ok) routed.push(f.name + ' → ' + SLOT_LABEL[key]);
+    else failed.push(f.name + ' → ' + SLOT_LABEL[key] + '（解析失敗）');
   }
-})();
+  showDropSummary(routed, failed);
+}
+function showDropSummary(routed, failed) {
+  const box = document.getElementById('dz-status');
+  const lines = [];
+  if (routed.length) { lines.push('✓ 已自動辨識並載入 ' + routed.length + ' 個檔案：'); routed.forEach(t => lines.push('　• ' + t)); }
+  if (failed.length) {
+    lines.push((routed.length ? '' : '') + '⚠ ' + failed.length + ' 個檔案無法自動辨識，請直接拖到下方對應欄位：');
+    failed.forEach(t => lines.push('　• ' + t));
+  }
+  box.textContent = lines.join('\n');
+  box.className = 'dz-status ' + (failed.length ? 'warn' : 'ok');
+  box.style.display = (routed.length || failed.length) ? 'block' : 'none';
+}
+
+/* ---------- 綁定：大型多檔拖曳區 ---------- */
+const dz = document.getElementById('dropall'), dzInput = document.getElementById('dropall-input');
+['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('drag'); }));
+['dragleave', 'dragend'].forEach(ev => dz.addEventListener(ev, () => dz.classList.remove('drag')));
+dz.addEventListener('drop', e => { e.preventDefault(); dz.classList.remove('drag'); if (e.dataTransfer.files.length) ingestMany(e.dataTransfer.files); });
+dz.addEventListener('click', () => dzInput.click());
+dzInput.addEventListener('change', () => { if (dzInput.files.length) ingestMany(dzInput.files); dzInput.value = ''; });
+
+/* ---------- 綁定：個別欄位（點擊或拖單檔＝手動指定該欄，不重新分類） ---------- */
+function bindSlot(key) {
+  const el = document.getElementById(SLOTS[key].id), input = el.querySelector('input');
+  el.addEventListener('dragover', e => { e.preventDefault(); e.stopPropagation(); el.classList.add('drag'); });
+  el.addEventListener('dragleave', () => el.classList.remove('drag'));
+  el.addEventListener('drop', e => {
+    e.preventDefault(); e.stopPropagation(); el.classList.remove('drag');
+    if (e.dataTransfer.files.length) ingestToSlot(key, e.dataTransfer.files[0]);
+  });
+  input.addEventListener('change', () => { if (input.files[0]) ingestToSlot(key, input.files[0]); });
+}
+Object.keys(SLOTS).forEach(bindSlot);
+
+/* ---------- 整頁拖曳：拖到欄位／大拖曳區以外的空白處也能一次分派 ---------- */
+['dragover', 'drop'].forEach(ev => window.addEventListener(ev, e => {
+  if (e.target.closest && e.target.closest('.fitem, #dropall')) return; // 由該區自行處理
+  e.preventDefault();
+  if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files.length) ingestMany(e.dataTransfer.files);
+}));
 
 const goBtn = document.getElementById('go');
 function refreshBtn() {
